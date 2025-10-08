@@ -1,0 +1,275 @@
+import streamlit as st
+import requests
+
+API_URL = "http://127.0.0.1:5000"
+
+GAME_SESSION_START_PATH = "/game/session/start" #appended to API_URL to form full path
+GAME_SESSION_NEXT_PATH = "/game/session/{session_id}/next"  # orchestrator advances turn
+GAME_SESSION_USER_TURN_PATH = "/game/session/{session_id}/user-turn"  # user submits turn
+
+st.set_page_config(
+    page_title="CyberBOT - Game",
+    page_icon="🎮",
+)
+
+# streamlit paradigm: keys are ways of storing and managing state across user interactions and reruns
+SESSION_ID_KEY = "game_session_id"  # used to store curr game session id in streamlit session state
+HISTORY_KEY = "game_history"    # stores list of messages/turns (games history) for curr session
+AWAITING_USER_KEY = "awaiting_game_user_input" # indicates whether the game is curr waiting for user to provide input
+LAST_USER_KEY = "last_game_user_id" # stores user id of last player who interacted with the game session. NOT turn/speaker
+
+
+def ensure_auth():
+    # Guard the page so only authenticated users can interact with the game.
+    if "logged_in" not in st.session_state or not st.session_state["logged_in"]:
+        st.warning("⚠️ Please log in to access CyberBOT.")
+        st.stop()
+    if "user_id" not in st.session_state or not st.session_state["user_id"]:
+        st.warning("⚠️ Missing user session. Please log out and log in again.")
+        st.stop()
+    return st.session_state["user_id"]
+
+
+def init_game_state():
+    # Initialize session keys once per tab load; expand here for extra state (scores, timers, etc.).
+    st.session_state.setdefault(HISTORY_KEY, [])
+    st.session_state.setdefault(SESSION_ID_KEY, None)
+    st.session_state.setdefault(AWAITING_USER_KEY, False)
+
+
+def start_or_resume_session(user_id: str):
+    # session already active for server, do nothing
+    if st.session_state.get(LAST_USER_KEY) == user_id and st.session_state.get(SESSION_ID_KEY):
+        return
+
+    # else send POST req to backend API to start a new game session for the user
+    payload = {"user_id": user_id}
+    try:
+        # Extend payload with difficulty level or scenario settings before calling the orchestrator.
+        # NOTE this is the path to backend
+        response = requests.post(f"{API_URL}{GAME_SESSION_START_PATH}", json=payload, timeout=10)
+    except Exception as exc:
+        st.error(f"⚠️ Unable to start the game session: {exc}")
+        st.stop()
+
+    if response.status_code != 200:
+        st.error(f"⚠️ Game session could not be created: {response.text}")
+        st.stop()
+
+    # if successful update sesion with new keys
+    data = response.json()
+    st.session_state[SESSION_ID_KEY] = data.get("session_id")
+    print("Session ID:", st.session_state[SESSION_ID_KEY])
+
+    st.session_state[HISTORY_KEY] = []  # empty history list
+    append_messages(data.get("history", []))    # initial game history from backend
+    st.session_state[AWAITING_USER_KEY] = data.get("awaiting_user_input", False)
+    st.session_state[LAST_USER_KEY] = user_id
+
+
+def append_messages(messages):
+    # Normalize agent/user messages so the UI renderer stays lean; attach metadata here if needed.
+    for message in messages:
+        st.session_state[HISTORY_KEY].append(
+            {
+                "speaker": message.get("speaker", "Agent"),
+                "content": message.get("body", message.get("message", "")),
+            }
+        )
+
+
+def advance_turn():
+    session_id = st.session_state.get(SESSION_ID_KEY)
+    st.session_state["_auto_advanced"] = False  # Reset flag so auto-advance can happen again next orchestrator turn
+    
+    if not session_id:
+        st.error("⚠️ Game session is not initialized.")
+        return
+
+    try:
+        # This kicks the orchestrator; attach query params (e.g., fast-forward) before sending.
+        # this var is a blocking synch call thats populated with backend data responding to post req
+        next_path = GAME_SESSION_NEXT_PATH.format(session_id=session_id)
+        response = requests.post(
+            f"{API_URL}{next_path}",
+            json={"user_id": st.session_state["user_id"]},
+            timeout=60,
+        )
+    except Exception as exc:
+        st.error(f"⚠️ Failed to advance the turn: {exc}")
+        return
+
+    if response.status_code != 200:
+        st.error(f"⚠️ Orchestrator returned an error: {response.text}")
+        return
+
+    data = response.json()
+    append_messages(data.get("messages", []))
+    st.session_state[AWAITING_USER_KEY] = data.get("awaiting_user_input", False)
+    st.rerun()
+
+
+def submit_user_turn(user_text: str):
+    # Handles the user's turn when the orchestrator selects them; enrich payload here with choices.
+    if not user_text.strip():
+        st.error("⚠️ Please enter a response before submitting.")
+        return
+
+    session_id = st.session_state.get(SESSION_ID_KEY)
+    if not session_id:
+        st.error("⚠️ Game session is not initialized.")
+        return
+
+    # Append user's message to history immediately
+    user_display = st.session_state.get("username", st.session_state.get("email", "You"))
+    st.session_state[HISTORY_KEY].append({
+        "speaker": user_display,
+        "content": user_text,
+    })
+
+    payload = {
+        "user_id": st.session_state["user_id"],
+        "message": user_text,
+    }
+
+    try:
+        # Swap this endpoint if you add branching mechanics that change submission routes.
+        user_turn_path = GAME_SESSION_USER_TURN_PATH.format(session_id=session_id)
+        response = requests.post(
+            f"{API_URL}{user_turn_path}",
+            json=payload,
+            timeout=60,
+        )
+    except Exception as exc:
+        st.error(f"⚠️ Failed to submit your response: {exc}")
+        return
+
+    if response.status_code != 200:
+        st.error(f"⚠️ Response rejected: {response.text}")
+        return
+
+    data = response.json()
+    append_messages(data.get("messages", []))
+    st.session_state[AWAITING_USER_KEY] = data.get("awaiting_user_input", False)
+    st.rerun()
+
+
+def render_sidebar():
+    # Mirrors the chat sidebar; add per-game stats or timers here.
+    # for consistency across app
+    with st.sidebar:
+        st.markdown("### User Session")
+        user_display = st.session_state.get("username", st.session_state.get("email", "Player"))
+        st.info(f"👤 Logged in as: **{user_display}**")
+
+        if st.button("Logout 🚪"):
+            for key in list(st.session_state.keys()):
+                del st.session_state[key]
+            st.success("You have been logged out.")
+            st.rerun()
+
+
+def render_history():
+    # renders visual chronological list of all game turns/messages so the user can see 
+    # the conversation or actions that have occurred in the session.
+    st.markdown("<h2 style='text-align: center;'>CyberBOT Challenge Arena</h2>", unsafe_allow_html=True)
+    st.markdown("### Mission Log")
+
+    history = st.session_state.get(HISTORY_KEY, [])
+    if not history:
+        st.info("No turns yet — press *Advance Turn* to let the orchestrator start the game.")
+        return
+
+    # Map agent names to emojis
+    agent_emojis = {
+        "ChallengeAgent": "🕹️",
+        "BuddyAgent": "🤝",
+        "RewardAgent": "🏆",
+        "CriticAgent": "🧐",
+    }
+
+    for entry in history:
+        speaker = entry.get("speaker", "Agent")
+        message = entry.get("content", "")
+        emoji = agent_emojis.get(speaker, "")
+        with st.container():
+            if emoji:
+                st.markdown(f"**{emoji} {speaker}:** <br>{message}", unsafe_allow_html=True)
+            else:
+                st.markdown(f"**{speaker}:** <br>{message}", unsafe_allow_html=True)
+
+
+def render_controls():
+    # displays interactive controls for the user to play the game depending on the curr state
+    # checks if awaiting user input, if so shows form with text are for user to type their move + submit button
+        # when user submits it calls submit_user_turn to handle the input
+    # if not waiting for user input, shows an "advance turn" button. when clicked, it calls advance_turn 
+    # to let orchestrator proceed
+
+    awaiting_input = st.session_state.get(AWAITING_USER_KEY, False)
+
+    if awaiting_input:
+        with st.form("game_user_input", clear_on_submit=True):
+            user_turn = st.text_area("Your move", placeholder="Type your response for the orchestrator.")
+            submitted = st.form_submit_button("Submit Response")
+
+        if submitted:
+            submit_user_turn(user_turn)
+    else:   # bit awaiting user input
+        # Automatically advance turn if not awaiting user input, but only once per orchestrator turn.
+        if not st.session_state.get("_auto_advanced", False):
+            # _auto_advanced flag prevents multiple auto-advances during the same orchestrator turn
+            # only call advance_turn if _auto is NOT already True
+            st.session_state["_auto_advanced"] = True
+            advance_turn()
+
+            # makes sure app only calls adv_turn once per orchestrator turn
+
+
+def main():
+    user_id = ensure_auth()
+    init_game_state()
+    render_sidebar()
+    start_or_resume_session(user_id)
+    render_history()
+    render_controls()
+
+
+main()
+
+
+
+# '''
+# NOTE
+# streamlit apps cannot act as true listeners or have entrypoints that the backend
+# pushes data into. Its designed for pull-based interactions.
+# - Will need a different framework if you want to do this, so instead of changing that
+#     we're just gonna kick the backend to advance each turn
+
+# DATA LIFECYCLE
+# 1. user auth and session start
+#     - user logs in `ensure_auth` checks credentials
+#     - `start_or_resume_session` sends POST req to backend to start/resume a game session
+#     - backend repsonse with session data (session ID, initial history, etc.) to be stored in st.session_state
+# 2. Game Turn: User Input
+#     - if backend indicates its users turn, `AWAITING_USER_KEY` is set to True and frontend shows a form
+#     - user submits their move, `submit_user_turn(user_text)` sends POST req to backend with user input
+#     - backend response with updated game state (messages, whether awaiting user input, etc) which stored in st.session_state
+# 3. Game Turn: Agent
+#     - if backend indicates its not awaiting user input (`AWAITING_USER_KEY` is False),
+#         frontend automatically calls `advance_turn()` to kick backend
+#     - `advance_turn()` sends POST req to backend to advance the game
+#     - backend repsonds with new message and state, which are stored in st.session_state
+# 4. Frontend Reruns and UI updates
+#     - after each backend response, st.rerun() is called to refresh the UI
+#     - frontend checks the new state and either waits for user input or auto-advances the turn as needed
+
+# So
+# - frontend always initiates communication by sending HTTP requests
+# - backend processes requests and sends back updated game state
+# - frontend updates its state and UI based on backend responses
+# - cycle repeats: (user input -> backend update -> frontend update -> agent turn -> back. upd. -> front. upd)
+
+# AWAITING_USER_KEY retrieved each call and upon initialization
+
+# '''
