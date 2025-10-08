@@ -20,3 +20,6 @@
 README_old.md
 
 .DS_Store
+
+./venv
+venv/
