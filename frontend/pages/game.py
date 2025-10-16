@@ -1,5 +1,7 @@
 import streamlit as st
 import requests
+import time
+import uuid
 
 API_URL = "http://127.0.0.1:5000"
 
@@ -17,6 +19,7 @@ SESSION_ID_KEY = "game_session_id"  # used to store curr game session id in stre
 HISTORY_KEY = "game_history"    # stores list of messages/turns (games history) for curr session
 AWAITING_USER_KEY = "awaiting_game_user_input" # indicates whether the game is curr waiting for user to provide input
 LAST_USER_KEY = "last_game_user_id" # stores user id of last player who interacted with the game session. NOT turn/speaker
+AUTO_ADVANCE_FLAG = "_auto_advanced" # session flag to control auto-advance behavior per rerun
 
 
 def ensure_auth():
@@ -35,6 +38,7 @@ def init_game_state():
     st.session_state.setdefault(HISTORY_KEY, [])
     st.session_state.setdefault(SESSION_ID_KEY, None)
     st.session_state.setdefault(AWAITING_USER_KEY, False)
+    st.session_state.setdefault(AUTO_ADVANCE_FLAG, False)
 
 
 def start_or_resume_session(user_id: str):
@@ -43,11 +47,12 @@ def start_or_resume_session(user_id: str):
         return
 
     # else send POST req to backend API to start a new game session for the user
-    payload = {"user_id": user_id}
+    session_id = str(uuid.uuid4())
+    payload = {"session_id": session_id, "user_id": user_id}
     try:
         # Extend payload with difficulty level or scenario settings before calling the orchestrator.
         # NOTE this is the path to backend
-        response = requests.post(f"{API_URL}{GAME_SESSION_START_PATH}", json=payload, timeout=10)
+        response = requests.post(f"{API_URL}{GAME_SESSION_START_PATH}", json=payload, timeout=120)
     except Exception as exc:
         st.error(f"⚠️ Unable to start the game session: {exc}")
         st.stop()
@@ -65,6 +70,7 @@ def start_or_resume_session(user_id: str):
     append_messages(data.get("history", []))    # initial game history from backend
     st.session_state[AWAITING_USER_KEY] = data.get("awaiting_user_input", False)
     st.session_state[LAST_USER_KEY] = user_id
+    st.session_state[AUTO_ADVANCE_FLAG] = False  # Reset auto-advance for new session
 
 
 def append_messages(messages):
@@ -80,15 +86,15 @@ def append_messages(messages):
 
 def advance_turn():
     session_id = st.session_state.get(SESSION_ID_KEY)
-    st.session_state["_auto_advanced"] = False  # Reset flag so auto-advance can happen again next orchestrator turn
+    # Reset auto-advance flag so it can trigger again on next rerun
+    st.session_state[AUTO_ADVANCE_FLAG] = False
     
     if not session_id:
         st.error("⚠️ Game session is not initialized.")
         return
 
     try:
-        # This kicks the orchestrator; attach query params (e.g., fast-forward) before sending.
-        # this var is a blocking synch call thats populated with backend data responding to post req
+        # Backend now returns one agent message per request (max_steps=1)
         next_path = GAME_SESSION_NEXT_PATH.format(session_id=session_id)
         response = requests.post(
             f"{API_URL}{next_path}",
@@ -104,6 +110,7 @@ def advance_turn():
         return
 
     data = response.json()
+    # With max_steps=1, we expect one message per response
     append_messages(data.get("messages", []))
     st.session_state[AWAITING_USER_KEY] = data.get("awaiting_user_input", False)
     st.rerun()
@@ -127,13 +134,15 @@ def submit_user_turn(user_text: str):
         "content": user_text,
     })
 
+    # Reset auto-advance flag so agents can start auto-advancing again
+    st.session_state[AUTO_ADVANCE_FLAG] = False
+
     payload = {
         "user_id": st.session_state["user_id"],
         "message": user_text,
     }
 
     try:
-        # Swap this endpoint if you add branching mechanics that change submission routes.
         user_turn_path = GAME_SESSION_USER_TURN_PATH.format(session_id=session_id)
         response = requests.post(
             f"{API_URL}{user_turn_path}",
@@ -172,8 +181,12 @@ def render_sidebar():
 def render_history():
     # renders visual chronological list of all game turns/messages so the user can see 
     # the conversation or actions that have occurred in the session.
-    st.markdown("<h2 style='text-align: center;'>CyberBOT Challenge Arena</h2>", unsafe_allow_html=True)
-    st.markdown("### Mission Log")
+    st.markdown("<h2 style='text-align: center;'>CyberAgents Challenge Arena</h2>", unsafe_allow_html=True)
+    # st.markdown("### Mission Log")
+
+    if st.button("Clear Mission Log 🧹"):
+        st.session_state[HISTORY_KEY] = []
+        st.rerun()
 
     history = st.session_state.get(HISTORY_KEY, [])
     if not history:
@@ -193,19 +206,12 @@ def render_history():
         message = entry.get("content", "")
         emoji = agent_emojis.get(speaker, "")
         with st.container():
-            if emoji:
-                st.markdown(f"**{emoji} {speaker}:** <br>{message}", unsafe_allow_html=True)
-            else:
-                st.markdown(f"**{speaker}:** <br>{message}", unsafe_allow_html=True)
+            header = f"{emoji} {speaker}:" if emoji else f"{speaker}:"
+            st.markdown(f"**{header}**", unsafe_allow_html=True)
+            st.text(message)
 
 
 def render_controls():
-    # displays interactive controls for the user to play the game depending on the curr state
-    # checks if awaiting user input, if so shows form with text are for user to type their move + submit button
-        # when user submits it calls submit_user_turn to handle the input
-    # if not waiting for user input, shows an "advance turn" button. when clicked, it calls advance_turn 
-    # to let orchestrator proceed
-
     awaiting_input = st.session_state.get(AWAITING_USER_KEY, False)
 
     if awaiting_input:
@@ -215,15 +221,23 @@ def render_controls():
 
         if submitted:
             submit_user_turn(user_turn)
-    else:   # bit awaiting user input
-        # Automatically advance turn if not awaiting user input, but only once per orchestrator turn.
-        if not st.session_state.get("_auto_advanced", False):
-            # _auto_advanced flag prevents multiple auto-advances during the same orchestrator turn
-            # only call advance_turn if _auto is NOT already True
-            st.session_state["_auto_advanced"] = True
-            advance_turn()
-
-            # makes sure app only calls adv_turn once per orchestrator turn
+    else:
+        # Show manual advance button for debugging/testing
+        col1, col2 = st.columns([1, 3])
+        with col1:
+            if st.button("Advance Turn", help="Manual turn advance for testing"):
+                st.session_state[AUTO_ADVANCE_FLAG] = False
+                advance_turn()
+        
+        # Auto-advance when not awaiting user input, but only once per rerun
+        if not st.session_state.get(AUTO_ADVANCE_FLAG, False):
+            st.session_state[AUTO_ADVANCE_FLAG] = True
+            
+            # Show brief status while processing the next turn
+            with col2:
+                with st.spinner("Processing next turn..."):
+                    time.sleep(0.1)  # Brief delay for visual feedback
+                    advance_turn()
 
 
 def main():
