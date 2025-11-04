@@ -67,7 +67,11 @@ def start_or_resume_session(user_id: str):
     print("Session ID:", st.session_state[SESSION_ID_KEY])
 
     st.session_state[HISTORY_KEY] = []  # empty history list
-    append_messages(data.get("history", []))    # initial game history from backend
+    # Append both 'history' and 'messages' if present, to ensure first agent message is shown
+    initial_history = data.get("history", [])
+    initial_messages = data.get("messages", [])
+    append_messages(initial_history)
+    append_messages(initial_messages)
     st.session_state[AWAITING_USER_KEY] = data.get("awaiting_user_input", False)
     st.session_state[LAST_USER_KEY] = user_id
     st.session_state[AUTO_ADVANCE_FLAG] = False  # Reset auto-advance for new session
@@ -128,7 +132,9 @@ def submit_user_turn(user_text: str):
         return
 
     # Append user's message to history immediately
-    user_display = st.session_state.get("username", st.session_state.get("email", "You"))
+    user_display = st.session_state.get("username")
+    if not user_display:
+        user_display = "You"
     st.session_state[HISTORY_KEY].append({
         "speaker": user_display,
         "content": user_text,
@@ -203,6 +209,8 @@ def render_history():
 
     for entry in history:
         speaker = entry.get("speaker", "Agent")
+        if speaker is None:
+            speaker = "You"
         message = entry.get("content", "")
         emoji = agent_emojis.get(speaker, "")
         with st.container():
