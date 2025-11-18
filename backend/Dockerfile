@@ -23,6 +23,10 @@ RUN python download_models.py
 # Copy the entire backend directory
 COPY . .
 
+# Initialize database
+COPY init_db.py .
+RUN python init_db.py
+
 # Expose port (Cloud Run will use PORT environment variable)
 EXPOSE 8080
 

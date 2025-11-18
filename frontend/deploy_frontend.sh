@@ -11,7 +11,7 @@ REGION="us-central1"
 SERVICE_NAME="cyberagent-frontend"
 
 # Backend URLs for production
-CYBERBOT_BACKEND_URL="http://127.0.0.1:8000"  # TODO: Update when CyberBOT backend is deployed
+CYBERBOT_BACKEND_URL="https://cyberbot-backend-436bcgytgq-uc.a.run.app"
 GAME_BACKEND_URL="https://cyberagents-389890352310.us-central1.run.app"
 
 # Colors for output

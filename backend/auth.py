@@ -4,6 +4,10 @@ from pydantic import BaseModel, model_validator, ValidationError
 import sqlite3
 from typing import Optional
 from pathlib import Path
+import logging
+
+# Configure logging
+logger = logging.getLogger(__name__)
 
 ROOT_DIR = Path(__file__).resolve().parent
 db_path = ROOT_DIR / "data.db"
@@ -24,6 +28,18 @@ class UserCreate(BaseModel):
     email: str
     username: str
     password: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_password_length(cls, values):
+        """Validate that password doesn't exceed bcrypt's 72-byte limit"""
+        password = values.get("password", "")
+        password_bytes = password.encode('utf-8')
+        
+        if len(password_bytes) > 72:
+            raise ValueError(f"Password is too long ({len(password_bytes)} bytes). Maximum length is 72 bytes.")
+        
+        return values
 
 class UserLogin(BaseModel):
     email: Optional[str] = None
@@ -51,15 +67,35 @@ def register(user: UserCreate, db=Depends(get_db)):
     """Register a new user with email, username and a hashed password"""
     email = user.email.strip().lower()
     username = user.username.strip()
-    hashed_password = pwd_context.hash(user.password)
+    
+    # Bcrypt has a 72-byte password limit - truncate if necessary
+    # Encode to bytes to check actual byte length (not character count)
+    password_bytes = user.password.encode('utf-8')
+    if len(password_bytes) > 72:
+        logger.warning(f"⚠️ Password exceeds 72 bytes ({len(password_bytes)} bytes), truncating to 72 bytes")
+        password_bytes = password_bytes[:72]
+        password_to_hash = password_bytes.decode('utf-8', errors='ignore')
+    else:
+        password_to_hash = user.password
+    
+    hashed_password = pwd_context.hash(password_to_hash)
+    
+    logger.info(f"🔍 Registration attempt for email: {email}, username: {username}")
 
     try:
-        db.execute("INSERT INTO users (email, username, hashed_password) VALUES (?, ?, ?)", (email, username, hashed_password)),
+        db.execute("INSERT INTO users (email, username, hashed_password) VALUES (?, ?, ?)", (email, username, hashed_password))
         db.commit()
         user_id = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()["id"]
+        logger.info(f"✅ User registered successfully: user_id={user_id}, email={email}, username={username}")
         return {"message": "User registered successfully", "user_id": user_id}
-    except sqlite3.IntegrityError:
+    except sqlite3.IntegrityError as e:
+        logger.error(f"❌ Registration failed - IntegrityError: {e}")
+        logger.error(f"❌ Failed for email: {email}, username: {username}")
         raise HTTPException(status_code=400, detail="Email or username already exists")
+    except Exception as e:
+        logger.error(f"❌ Registration failed - Unexpected error: {e}")
+        logger.error(f"❌ Failed for email: {email}, username: {username}")
+        raise HTTPException(status_code=500, detail=f"Registration failed: {str(e)}")
     finally:
         db.close()
     

@@ -11,6 +11,7 @@ from auth import router as auth_router
 from fastapi.middleware.cors import CORSMiddleware
 from answer_retriever import retrieve_qa_context, load_faiss_index
 from ontology_validator import ontology_validation
+from init_db import init_db
 
 # Setup FastAPI
 app = FastAPI(title="CyberBot RAG API", version="1.0")
@@ -29,6 +30,18 @@ app.add_middleware(
 # Logging Configuration
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+
+# Initialize database on startup
+@app.on_event("startup")
+async def startup_event():
+    """Initialize database and other startup tasks"""
+    logger.info("🚀 Starting CyberBot API...")
+    try:
+        init_db()
+        logger.info("✅ Database initialized successfully")
+    except Exception as e:
+        logger.error(f"❌ Failed to initialize database: {e}")
+        raise
 
 
 # Root endpoint

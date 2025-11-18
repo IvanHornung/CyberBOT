@@ -3,12 +3,11 @@ port = 8080
 address = "0.0.0.0"
 headless = true
 enableCORS = false
-enableXsrfProtection = true
+enableXsrfProtection = false
+baseUrlPath = ""
 
 [browser]
 gatherUsageStats = false
-serverAddress = "0.0.0.0"
-serverPort = 8080
 
 [theme]
 base = "light"

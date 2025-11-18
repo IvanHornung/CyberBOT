@@ -1,6 +1,11 @@
 import streamlit as st
 import requests
 import os
+import logging
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = logging.getLogger(__name__)
 
 API_URL = os.environ.get("BACKEND_URL", "http://127.0.0.1:8000")
 
@@ -81,18 +86,18 @@ with tab1:
 
                 if response.status_code == 200:
                     data = response.json()
-                    print(f"✅ Debug: Login API response: {data}")
+                    logger.info(f"✅ Login API response: {data}")
                     st.success("Login successful! 🎉")
 
                     if "user_id" in data:
                         st.session_state["user_id"] = data["user_id"]
-                        print(f"✅ Debug: Stored user_id = {st.session_state['user_id']}")
+                        logger.info(f"✅ Stored user_id = {st.session_state['user_id']}")
 
                         # Reset chat history state so it reloads fresh in chat UI
                         st.session_state["chat_history"] = []
                         st.session_state["last_loaded_user_id"] = None
                     else:
-                        print("❌ Debug: `user_id` missing from login response.")
+                        logger.error("❌ `user_id` missing from login response.")
 
                     # Store login session
                     st.session_state["logged_in"] = True
@@ -129,43 +134,56 @@ with tab2:
             if email and username and password:
                 if not email.lower().endswith("@asu.edu"):
                     st.error("⚠️ Registration is restricted to @asu.edu email addresses only.")
-                    print("❌ Debug: `email` is not ending with @asu.edu")
+                    logger.warning(f"❌ Registration blocked: email '{email}' is not ending with @asu.edu")
                 else:
+                    logger.info(f"🔍 Attempting registration for email: {email}, username: {username}")
                     response = requests.post(
                         f"{API_URL}/register",
                         json={"email": email, "username": username, "password": password}
                     )
 
+                    logger.info(f"🔍 Registration response status: {response.status_code}")
+                    logger.info(f"🔍 Registration response headers: {response.headers}")
+                    logger.info(f"🔍 Registration raw response text: {response.text}")
+                    
                     if response.status_code == 200:
-                        data = response.json()  # ✅ Extract response data
-                        st.success("🎉 Account created successfully! Redirecting to chat...")
+                        try:
+                            data = response.json()  # ✅ Extract response data
+                            logger.info(f"✅ Registration response JSON: {data}")
+                            st.success("🎉 Account created successfully! Redirecting to chat...")
 
-                        # ✅ Store `user_id` after signup
-                        if "user_id" in data:
-                            st.session_state["user_id"] = data["user_id"]
-                            print(f"✅ Debug: Stored user_id after signup: {st.session_state['user_id']}")
-                        else:
-                            print("❌ Debug: `user_id` missing from signup response.")
+                            # ✅ Store `user_id` after signup
+                            if "user_id" in data:
+                                st.session_state["user_id"] = data["user_id"]
+                                logger.info(f"✅ Stored user_id after signup: {st.session_state['user_id']}")
+                            else:
+                                logger.error("❌ `user_id` missing from signup response.")
 
-                        # ✅ Store session details
-                        st.session_state["logged_in"] = True
-                        st.session_state["email"] = email
-                        st.session_state["username"] = username
+                            # ✅ Store session details
+                            st.session_state["logged_in"] = True
+                            st.session_state["email"] = email
+                            st.session_state["username"] = username
 
-                        print(f"✅ Debug: Stored session state after signup: {st.session_state}")
+                            logger.info(f"✅ Stored session state after signup: {st.session_state}")
 
-                        # Redirect to chat
-                        st.switch_page("pages/chat.py")
+                            # Redirect to chat
+                            st.switch_page("pages/chat.py")
+                        except Exception as e:
+                            logger.error(f"❌ Error parsing successful registration response: {e}")
+                            logger.error(f"❌ Response text was: {response.text}")
+                            st.error(f"⚠️ Registration succeeded but response parsing failed: {e}")
 
                     else:
                         try:
                             error_msg = response.json().get("detail", "Unknown error from backend.")
-                            print(f"❌ Registration failed. API response status: {response.status_code}")
-                            print(f"❌ API error detail: {error_msg}")
+                            logger.error(f"❌ Registration failed. API response status: {response.status_code}")
+                            logger.error(f"❌ API error detail: {error_msg}")
                             st.error(f"⚠️ Registration failed: {error_msg}")
                         except Exception as e:
-                            print(f"❌ Registration failed. Could not parse error: {e}")
-                            st.error("⚠️ Registration failed due to an unexpected error.")
+                            logger.error(f"❌ Registration failed. Could not parse error response: {e}")
+                            logger.error(f"❌ Status code: {response.status_code}")
+                            logger.error(f"❌ Raw response text: {response.text}")
+                            st.error(f"⚠️ Registration failed (status {response.status_code}): Could not parse error response.")
             else:
                 st.error("⚠️ Please fill in all fields.")
-                print("❌ Registration form error: One or more fields missing.")
+                logger.warning("❌ Registration form error: One or more fields missing.")
