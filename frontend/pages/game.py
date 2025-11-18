@@ -2,8 +2,10 @@ import streamlit as st
 import requests
 import time
 import uuid
+import os
 
-API_URL = "http://127.0.0.1:5000"
+# Game backend (CyberAgents)
+API_URL = os.environ.get("GAME_BACKEND_URL", "http://127.0.0.1:5000")
 
 GAME_SESSION_START_PATH = "/game/session/start" #appended to API_URL to form full path
 GAME_SESSION_NEXT_PATH = "/game/session/{session_id}/next"  # orchestrator advances turn

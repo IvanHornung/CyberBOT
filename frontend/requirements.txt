@@ -1,0 +1,11 @@
+# Streamlit and UI dependencies
+streamlit==1.42.2
+st-theme==1.2.3
+
+# HTTP requests
+requests==2.32.3
+
+# Core dependencies
+pillow==11.1.0
+pandas==2.2.3
+numpy==2.2.3
