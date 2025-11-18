@@ -9,7 +9,7 @@ from llm_infer import get_response, augment_question
 from routes import router as api_router
 from auth import router as auth_router
 from fastapi.middleware.cors import CORSMiddleware
-from backend.answer_retriever import retrieve_qa_context, load_faiss_index
+from answer_retriever import retrieve_qa_context, load_faiss_index
 from ontology_validator import ontology_validation
 
 # Setup FastAPI
@@ -29,6 +29,23 @@ app.add_middleware(
 # Logging Configuration
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+
+
+# Root endpoint
+@app.get("/")
+def read_root():
+    return {
+        "message": "CyberBot RAG API",
+        "version": "1.0",
+        "status": "running",
+        "docs": "/docs"
+    }
+
+
+# Health check endpoint
+@app.get("/health")
+def health_check():
+    return {"status": "healthy"}
 
 
 # Pydantic request/response models

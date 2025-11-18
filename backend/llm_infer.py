@@ -10,14 +10,16 @@ logger = logging.getLogger(__name__)
 # Together AI API Configuration
 TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY")
 
-if not TOGETHER_API_KEY:
-    raise ValueError("❌ Missing Together API key! Set TOGETHER_API_KEY as an environment variable.")
-
 # Define Model for Answering
 MODEL_NAME = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 
-# Initialize Client
-client = Together(api_key=TOGETHER_API_KEY)
+if not TOGETHER_API_KEY:
+    logger.warning("⚠️ Missing Together API key! Set TOGETHER_API_KEY as an environment variable.")
+    logger.warning("⚠️ LLM inference will not work without the API key.")
+    client = None
+else:
+    # Initialize Client
+    client = Together(api_key=TOGETHER_API_KEY)
 
 # Maintain per-user chat history
 chat_histories = defaultdict(lambda: [
@@ -25,6 +27,10 @@ chat_histories = defaultdict(lambda: [
 ])
 
 def get_response(input_text, user_id, max_tokens=None, skip_history_append=False):
+    if client is None:
+        logger.error("❌ Together AI client not initialized. Missing API key.")
+        return None
+        
     try:
         clean_question = extract_user_question(input_text)
 
@@ -65,6 +71,10 @@ def augment_question(user_id, current_question, max_tokens=100):
     Use LLM to generate an intent-aware version of the current user question
     based on chat history context.
     """
+    if client is None:
+        logger.error("❌ Together AI client not initialized. Missing API key.")
+        return current_question  # Return original question if client not available
+        
     # Build the last 2 user-assistant exchanges (up to 4 messages)
     memory = ""
     for msg in chat_histories[user_id][-4:]:
